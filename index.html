@@ -1699,8 +1699,7 @@ const DEFAULT_CONFIG = {
         contact: "I",
         photo1: "J",
         photo2: "K",
-        video1: "J",
-        video2: "K"
+        video1: "J"
     },
     // Fotografias por número de loja na pasta Fotos: 7009.1.jpg e 7009.2.jpg (extensões comuns aceites).
     photoFolder: "Fotos",
@@ -2139,35 +2138,10 @@ function extractVideoValueFromExcelCell(cell) {
     return '';
 }
 
-function readVideoCell(worksheet, rowIndex, videoNumber, columns) {
-    const key = 'video' + videoNumber;
-    const headerColumn = findVideoColumn(worksheet, videoNumber);
-    const configuredColumn = columns && columns[key] ? String(columns[key]) : '';
-    // O Excel Dados utiliza a coluna J para o vídeo principal. A coluna K continua disponível
-    // como segundo vídeo, sem impedir a leitura de caminhos relativos ou hiperligações.
-    const primaryColumn = videoNumber === 1 ? 'J' : 'K';
-    const legacyColumns = videoNumber === 1 ? ['L'] : ['M'];
-    const candidates = [...new Set([primaryColumn, headerColumn, configuredColumn, ...legacyColumns].filter(Boolean))];
-
-    for (const colLetters of candidates) {
-        const col = columnToIndex(colLetters);
-        const address = window.XLSX.utils.encode_cell({ r: rowIndex, c: col });
-        const value = extractVideoValueFromExcelCell(worksheet[address]);
-        if (value) return value;
-    }
-
-    // Último recurso: procurar ligações de vídeo na linha, preservando a ordem das colunas.
-    if (worksheet && worksheet['!ref']) {
-        const range = window.XLSX.utils.decode_range(worksheet['!ref']);
-        const rowVideoUrls = [];
-        for (let col = range.s.c; col <= range.e.c; col++) {
-            const address = window.XLSX.utils.encode_cell({ r: rowIndex, c: col });
-            const value = extractVideoValueFromExcelCell(worksheet[address]);
-            if (value && !rowVideoUrls.includes(value)) rowVideoUrls.push(value);
-        }
-        return rowVideoUrls[videoNumber - 1] || '';
-    }
-    return '';
+function readVideoCell(worksheet, rowIndex, columns) {
+    // Cada loja tem exatamente um vídeo: o link está sempre na coluna J do Excel.
+    const address = window.XLSX.utils.encode_cell({ r: rowIndex, c: columnToIndex('J') });
+    return extractVideoValueFromExcelCell(worksheet && worksheet[address]);
 }
 
 function detectHeaderColumn(worksheet, acceptedNames) {
@@ -2185,11 +2159,9 @@ function detectHeaderColumn(worksheet, acceptedNames) {
 }
 
 function applyDetectedVideoColumns(worksheet, columns) {
-    // Os cabeçalhos Video1/Video2 no próprio Excel têm prioridade sobre letras antigas no manifesto.
-    const video1 = detectHeaderColumn(worksheet, ['Video1', 'Vídeo1', 'Video 1', 'Vídeo 1', 'LinkVideo1', 'Link Vídeo 1']);
-    const video2 = detectHeaderColumn(worksheet, ['Video2', 'Vídeo2', 'Video 2', 'Vídeo 2', 'LinkVideo2', 'Link Vídeo 2']);
-    if (video1) columns.video1 = video1;
-    if (video2) columns.video2 = video2;
+    // A coluna dos vídeos é fixa: J. Não procurar vídeos noutras colunas.
+    columns.video1 = 'J';
+    delete columns.video2;
     return columns;
 }
 
@@ -2416,8 +2388,7 @@ async function parseWorkbookArrayBuffer(arrayBuffer, fileName) {
 
             const photo1Cell = readExcelCell(worksheet, rowIndex, 'photo1', true, sheetColumns);
             const photo2Cell = readExcelCell(worksheet, rowIndex, 'photo2', true, sheetColumns);
-            const video1Cell = readVideoCell(worksheet, rowIndex, 1, sheetColumns);
-            const video2Cell = readVideoCell(worksheet, rowIndex, 2, sheetColumns);
+            const video1Cell = readVideoCell(worksheet, rowIndex, sheetColumns);
 
             const storeName = String(name).trim();
             const excelContact = readExcelCell(worksheet, rowIndex, 'contact', false, sheetColumns);
@@ -2434,10 +2405,7 @@ async function parseWorkbookArrayBuffer(arrayBuffer, fileName) {
                 notes: readExcelCell(worksheet, rowIndex, 'notes', false, sheetColumns),
                 contact: normalizeKey(storeName).includes('ups laundos') ? '910119610' : excelContact,
                 photos: [],
-                videos: [...new Set([
-                    getAssetValue(video1Cell),
-                    getAssetValue(video2Cell)
-                ].filter(Boolean))]
+                videos: video1Cell ? [getAssetValue(video1Cell)] : []
             };
             // As fotografias são procuradas na pasta Fotos apenas quando se abre o perfil desta loja.
             parsedStores.push(store);
@@ -2704,7 +2672,7 @@ function renderStoreVideos(videos) {
     const count = document.getElementById('videoCount');
     const availableVideos = [...new Set((videos || []).map(value => String(value ?? '').trim()).filter(Boolean))];
     grid.replaceChildren();
-    count.textContent = availableVideos.length + (availableVideos.length === 1 ? ' vídeo' : ' vídeos');
+    count.textContent = availableVideos.length ? '1 vídeo' : '0 vídeos';
 
     if (!availableVideos.length) {
         const empty = document.createElement('div');
@@ -2714,7 +2682,7 @@ function renderStoreVideos(videos) {
         return;
     }
 
-    availableVideos.slice(0, 2).forEach((value, index) => {
+    availableVideos.slice(0, 1).forEach((value, index) => {
         const url = String(value).trim();
         const card = document.createElement('div');
         card.className = 'video-placeholder';
