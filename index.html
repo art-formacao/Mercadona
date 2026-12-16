@@ -1448,7 +1448,7 @@ body.stores-list-screen #storesPage.section{
             </button>
             <h2 class="home-contacts-title">Contactos</h2>
             <nav class="home-contacts" aria-label="Contactos rápidos">
-                <a href="tel:+351910000119"><span>UPC Laúndos</span><strong>910 000 119</strong></a>
+                <a href="tel:+351910119610"><span>UPC Laúndos</span><strong>910 119 610</strong></a>
                 <a href="tel:+351910495313"><span>UPC Almeirim</span><strong>910 495 313</strong></a>
                 <a href="tel:+351924442163"><span>Gestor</span><strong>924 442 163</strong></a>
                 <a href="tel:+351234243507"><span>24h / TJA</span><strong>234 243 507</strong></a>
@@ -2361,9 +2361,18 @@ async function parseWorkbookArrayBuffer(arrayBuffer, fileName) {
 
         const worksheet = workbook.Sheets[actualSheetName];
         const rows = window.XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '', raw: false });
+        const columnsBySheet = manifestConfig.columnsBySheet || {};
+        const findSheetColumnOverrides = name => {
+            const entry = Object.entries(columnsBySheet).find(([key]) => normalizeSheetName(key) === normalizeSheetName(name));
+            return entry ? (entry[1] || {}) : {};
+        };
+        // Póvoa de Varzim utiliza exactamente o mesmo esquema de colunas de Almeirim.
+        const sheetOverrides = normalizeSheetName(interpostName) === normalizeSheetName('Póvoa de Varzim')
+            ? findSheetColumnOverrides('Almeirim')
+            : findSheetColumnOverrides(interpostName);
         const sheetColumns = {
             ...(manifestConfig.columns || DEFAULT_CONFIG.columns),
-            ...((manifestConfig.columnsBySheet || {})[interpostName] || {})
+            ...sheetOverrides
         };
         // Deteta Video1/Video2 no cabeçalho da folha. Isto corrige folhas em que os vídeos mudaram de J/K para L/M (ou vice-versa).
         applyDetectedVideoColumns(worksheet, sheetColumns);
@@ -2389,18 +2398,20 @@ async function parseWorkbookArrayBuffer(arrayBuffer, fileName) {
             const video1Cell = readVideoCell(worksheet, rowIndex, 1, sheetColumns);
             const video2Cell = readVideoCell(worksheet, rowIndex, 2, sheetColumns);
 
+            const storeName = String(name).trim();
+            const excelContact = readExcelCell(worksheet, rowIndex, 'contact', false, sheetColumns);
             const store = {
                 id: normalizeKey(interpostName) + '::' + String(number).trim() + '::' + rowIndex,
                 interpost: interpostName,
                 number: String(number).trim(),
-                name: String(name).trim(),
+                name: storeName,
                 city: String(locality || '').trim(),
                 address: readExcelCell(worksheet, rowIndex, 'address', false, sheetColumns),
                 coordinates: readExcelCell(worksheet, rowIndex, 'coordinates', false, sheetColumns),
                 waitingLink: readExcelCell(worksheet, rowIndex, 'waitingLink', true, sheetColumns),
                 storeLink: readExcelCell(worksheet, rowIndex, 'storeLink', true, sheetColumns),
                 notes: readExcelCell(worksheet, rowIndex, 'notes', false, sheetColumns),
-                contact: readExcelCell(worksheet, rowIndex, 'contact', false, sheetColumns),
+                contact: normalizeKey(storeName).includes('ups laundos') ? '910119610' : excelContact,
                 photos: [],
                 videos: [...new Set([
                     getAssetValue(video1Cell),
