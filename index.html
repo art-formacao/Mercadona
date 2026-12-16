@@ -2021,7 +2021,10 @@ async function loadConfiguredWorkbook() {
     try {
         if (!window.XLSX) throw new Error('A biblioteca de leitura do Excel não foi carregada. Verifique a ligação à Internet.');
         const workbookUrl = manifestConfig.workbook || 'Dados.xlsx';
-        const response = await fetch(encodeURI('./' + workbookUrl.replace(/^\.?\//, '')), { cache: 'no-store' });
+        // Versão fixa na URL para impedir que o service worker/navegador reutilize um Dados.xlsx antigo.
+        const workbookPath = encodeURI('./' + workbookUrl.replace(/^\.?\//, ''));
+        const workbookRequestUrl = workbookPath + (workbookPath.includes('?') ? '&' : '?') + 'v=20261216-0958';
+        const response = await fetch(workbookRequestUrl, { cache: 'no-store' });
         if (!response.ok) throw new Error('Não foi possível encontrar ' + workbookUrl + ' na mesma pasta da aplicação.');
         await parseWorkbookArrayBuffer(await response.arrayBuffer(), workbookUrl);
     } catch (error) {
@@ -2200,9 +2203,43 @@ async function findPhotoInFolder(storeNumber, imageIndex) {
 }
 
 async function findStorePhotos(storeNumber) {
-    const first = await findPhotoInFolder(storeNumber, 1);
-    const second = await findPhotoInFolder(storeNumber, 2);
-    return [first, second].filter(Boolean);
+    // O GitHub Pages não disponibiliza listagem de pastas. Consultamos a API
+    // pública do repositório para obter TODOS os ficheiros da pasta Fotos.
+    const folder = String(manifestConfig.photoFolder || 'Fotos').replace(/^\/+|\/+$/g, '');
+    const encodedFolder = folder.split('/').map(encodeURIComponent).join('/');
+    const apiUrl = 'https://api.github.com/repos/art-formacao/Mercadona/contents/' + encodedFolder;
+    const number = String(storeNumber).trim();
+    const escapedNumber = number.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const photoPattern = new RegExp('^' + escapedNumber + '\\.(\\d+)(?:\\.(?:jpe?g|png|webp|gif|avif))?$', 'i');
+
+    try {
+        const response = await fetch(apiUrl, {
+            method: 'GET',
+            cache: 'no-store',
+            headers: { 'Accept': 'application/vnd.github+json' }
+        });
+        if (!response.ok) throw new Error('Não foi possível consultar a pasta Fotos no GitHub.');
+        const files = await response.json();
+        if (!Array.isArray(files)) throw new Error('A resposta do GitHub não contém uma lista de ficheiros.');
+
+        return files
+            .filter(file => file && file.type === 'file' && photoPattern.test(file.name || ''))
+            .map(file => {
+                const match = String(file.name).match(photoPattern);
+                return { index: Number(match[1]), name: file.name, url: file.download_url ||
+                    ('https://raw.githubusercontent.com/art-formacao/Mercadona/main/' + encodedFolder + '/' + encodeURIComponent(file.name)) };
+            })
+            .filter(file => file.url)
+            .sort((a, b) => a.index - b.index || a.name.localeCompare(b.name, 'pt', { numeric: true }))
+            .map(file => file.url);
+    } catch (error) {
+        console.warn('Não foi possível listar todas as fotografias no GitHub:', error);
+        // Compatibilidade: se a API estiver temporariamente indisponível,
+        // tenta pelo menos as duas primeiras fotografias como anteriormente.
+        const first = await findPhotoInFolder(storeNumber, 1);
+        const second = await findPhotoInFolder(storeNumber, 2);
+        return [first, second].filter(Boolean);
+    }
 }
 
 function looksLikeHeader(number, name) {
@@ -2571,7 +2608,7 @@ async function loadStorePhotosForProfile(storeId, storeNumber) {
         renderStorePhotos([]);
         document.getElementById('photoPlaceholderTitle').textContent = 'Fotografias não encontradas';
         document.getElementById('photoPlaceholderDescription').textContent =
-            'Na pasta Fotos, confirme os nomes ' + storeNumber + '.1 e ' + storeNumber + '.2, com a extensão correta.';
+            'Na pasta Fotos, confirme os ficheiros com o formato ' + storeNumber + '.1, ' + storeNumber + '.2, ' + storeNumber + '.10, etc., com a extensão correta.';
     }
 }
 
@@ -2584,7 +2621,7 @@ function setContactPlaceholder(contactLink) {
 }
 
 function renderStorePhotos(photos) {
-    storePhotos = photos.slice(0, 2);
+    storePhotos = photos.slice();
     currentPhotoIndex = 0;
     const placeholder = document.getElementById('storePhotoPlaceholder');
     const image = document.getElementById('storePhoto');
@@ -2597,7 +2634,7 @@ function renderStorePhotos(photos) {
         image.removeAttribute('src');
         placeholder.hidden = false;
         document.getElementById('photoPlaceholderTitle').textContent = 'Fotografia da loja';
-        document.getElementById('photoPlaceholderDescription').textContent = 'Coloque na pasta Fotos os ficheiros ' + selectedStore.number + '.1 e ' + selectedStore.number + '.2 (com extensão, se aplicável).';
+        document.getElementById('photoPlaceholderDescription').textContent = 'Coloque na pasta Fotos todos os ficheiros da loja com o formato ' + selectedStore.number + '.1, ' + selectedStore.number + '.2, ' + selectedStore.number + '.10, etc.';
         prev.hidden = true;
         next.hidden = true;
         counter.hidden = true;
@@ -2633,7 +2670,7 @@ function showStorePhoto() {
         image.hidden = true;
         placeholder.hidden = false;
         document.getElementById('photoPlaceholderTitle').textContent = 'Fotografia indisponível';
-        document.getElementById('photoPlaceholderDescription').textContent = 'Confirme se a pasta Fotos contém os ficheiros ' + selectedStore.number + '.1 e ' + selectedStore.number + '.2.';
+        document.getElementById('photoPlaceholderDescription').textContent = 'Confirme se a pasta Fotos contém as fotografias numeradas da loja ' + selectedStore.number + '.';
     };
     image.onload = () => {
         placeholder.hidden = true;
