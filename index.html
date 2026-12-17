@@ -1637,7 +1637,7 @@ body.stores-list-screen #storesPage.section{
                         <div class="navigation-warning-icon" aria-hidden="true">!</div>
                         <div class="panel-kicker">AVISO DE NAVEGAÇÃO</div>
                         
-                        <p><strong>Consulte o percurso antes de iniciar a navegação</strong></p>
+                        <p><strong>ligar para boss</strong></p>
                         <div class="navigation-warning-actions">
                             <button type="button" class="warning-cancel-button" onclick="closeNavigationWarning()">Cancelar</button>
                             <button type="button" class="warning-ok-button" onclick="confirmNavigationWarning()">OK</button>
@@ -2021,10 +2021,7 @@ async function loadConfiguredWorkbook() {
     try {
         if (!window.XLSX) throw new Error('A biblioteca de leitura do Excel não foi carregada. Verifique a ligação à Internet.');
         const workbookUrl = manifestConfig.workbook || 'Dados.xlsx';
-        // Versão fixa na URL para impedir que o service worker/navegador reutilize um Dados.xlsx antigo.
-        const workbookPath = encodeURI('./' + workbookUrl.replace(/^\.?\//, ''));
-        const workbookRequestUrl = workbookPath + (workbookPath.includes('?') ? '&' : '?') + 'v=20261216-0958';
-        const response = await fetch(workbookRequestUrl, { cache: 'no-store' });
+        const response = await fetch(encodeURI('./' + workbookUrl.replace(/^\.?\//, '')), { cache: 'no-store' });
         if (!response.ok) throw new Error('Não foi possível encontrar ' + workbookUrl + ' na mesma pasta da aplicação.');
         await parseWorkbookArrayBuffer(await response.arrayBuffer(), workbookUrl);
     } catch (error) {
@@ -2123,20 +2120,24 @@ function findVideoColumn(worksheet, videoNumber) {
 function extractVideoValueFromExcelCell(cell) {
     if (!cell) return '';
 
-    // Priorizar o URL visível na célula J. Alguns Excels mantêm metadados de
-    // hyperlink antigos, que podem apontar para outro ficheiro do Google Drive.
+    // O Excel pode guardar o destino no hyperlink, na fórmula HYPERLINK ou no próprio valor.
+    const hyperlink = cell.l && (cell.l.Target || cell.l.target || cell.l.href);
+    if (hyperlink) return String(hyperlink).trim();
+
     const formula = String(cell.f || '');
     const formulaMatch = formula.match(/HYPERLINK\s*\(\s*["']([^"']+)["']/i);
-    const values = [cell.v, cell.w, cell.h, formulaMatch && formulaMatch[1],
-        cell.l && (cell.l.Target || cell.l.target || cell.l.href)];
+    if (formulaMatch) return formulaMatch[1].trim();
+
+    const values = [cell.v, cell.w, cell.h].filter(value => value !== undefined && value !== null);
     for (const raw of values) {
-        if (raw === undefined || raw === null) continue;
         const value = String(raw).trim();
         if (!value || /^#(REF!|VALUE!|N\/A)$/i.test(value)) continue;
+        // Na coluna J (vídeo), aceitar URLs e caminhos relativos, não apenas URLs absolutas.
         if (/^(https?:)?\/\//i.test(value) || /(?:^|[\\/])[^\\/]+\.(?:mp4|m4v|mov|webm|ogg|ogv|avi)(?:[?#].*)?$/i.test(value) || /^(?:\.\.\/|\.\/)?(?:videos?|multimedia)\//i.test(value)) return value;
     }
     return '';
 }
+
 function readVideoCell(worksheet, rowIndex, columns) {
     // Cada loja tem exatamente um vídeo: o link está sempre na coluna J do Excel.
     const address = window.XLSX.utils.encode_cell({ r: rowIndex, c: columnToIndex('J') });
@@ -2203,43 +2204,9 @@ async function findPhotoInFolder(storeNumber, imageIndex) {
 }
 
 async function findStorePhotos(storeNumber) {
-    // O GitHub Pages não disponibiliza listagem de pastas. Consultamos a API
-    // pública do repositório para obter TODOS os ficheiros da pasta Fotos.
-    const folder = String(manifestConfig.photoFolder || 'Fotos').replace(/^\/+|\/+$/g, '');
-    const encodedFolder = folder.split('/').map(encodeURIComponent).join('/');
-    const apiUrl = 'https://api.github.com/repos/art-formacao/Mercadona/contents/' + encodedFolder;
-    const number = String(storeNumber).trim();
-    const escapedNumber = number.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const photoPattern = new RegExp('^' + escapedNumber + '\\.(\\d+)(?:\\.(?:jpe?g|png|webp|gif|avif))?$', 'i');
-
-    try {
-        const response = await fetch(apiUrl, {
-            method: 'GET',
-            cache: 'no-store',
-            headers: { 'Accept': 'application/vnd.github+json' }
-        });
-        if (!response.ok) throw new Error('Não foi possível consultar a pasta Fotos no GitHub.');
-        const files = await response.json();
-        if (!Array.isArray(files)) throw new Error('A resposta do GitHub não contém uma lista de ficheiros.');
-
-        return files
-            .filter(file => file && file.type === 'file' && photoPattern.test(file.name || ''))
-            .map(file => {
-                const match = String(file.name).match(photoPattern);
-                return { index: Number(match[1]), name: file.name, url: file.download_url ||
-                    ('https://raw.githubusercontent.com/art-formacao/Mercadona/main/' + encodedFolder + '/' + encodeURIComponent(file.name)) };
-            })
-            .filter(file => file.url)
-            .sort((a, b) => a.index - b.index || a.name.localeCompare(b.name, 'pt', { numeric: true }))
-            .map(file => file.url);
-    } catch (error) {
-        console.warn('Não foi possível listar todas as fotografias no GitHub:', error);
-        // Compatibilidade: se a API estiver temporariamente indisponível,
-        // tenta pelo menos as duas primeiras fotografias como anteriormente.
-        const first = await findPhotoInFolder(storeNumber, 1);
-        const second = await findPhotoInFolder(storeNumber, 2);
-        return [first, second].filter(Boolean);
-    }
+    const first = await findPhotoInFolder(storeNumber, 1);
+    const second = await findPhotoInFolder(storeNumber, 2);
+    return [first, second].filter(Boolean);
 }
 
 function looksLikeHeader(number, name) {
@@ -2608,7 +2575,7 @@ async function loadStorePhotosForProfile(storeId, storeNumber) {
         renderStorePhotos([]);
         document.getElementById('photoPlaceholderTitle').textContent = 'Fotografias não encontradas';
         document.getElementById('photoPlaceholderDescription').textContent =
-            'Na pasta Fotos, confirme os ficheiros com o formato ' + storeNumber + '.1, ' + storeNumber + '.2, ' + storeNumber + '.10, etc., com a extensão correta.';
+            'Na pasta Fotos, confirme os nomes ' + storeNumber + '.1 e ' + storeNumber + '.2, com a extensão correta.';
     }
 }
 
@@ -2621,7 +2588,7 @@ function setContactPlaceholder(contactLink) {
 }
 
 function renderStorePhotos(photos) {
-    storePhotos = photos.slice();
+    storePhotos = photos.slice(0, 2);
     currentPhotoIndex = 0;
     const placeholder = document.getElementById('storePhotoPlaceholder');
     const image = document.getElementById('storePhoto');
@@ -2634,7 +2601,7 @@ function renderStorePhotos(photos) {
         image.removeAttribute('src');
         placeholder.hidden = false;
         document.getElementById('photoPlaceholderTitle').textContent = 'Fotografia da loja';
-        document.getElementById('photoPlaceholderDescription').textContent = 'Coloque na pasta Fotos todos os ficheiros da loja com o formato ' + selectedStore.number + '.1, ' + selectedStore.number + '.2, ' + selectedStore.number + '.10, etc.';
+        document.getElementById('photoPlaceholderDescription').textContent = 'Coloque na pasta Fotos os ficheiros ' + selectedStore.number + '.1 e ' + selectedStore.number + '.2 (com extensão, se aplicável).';
         prev.hidden = true;
         next.hidden = true;
         counter.hidden = true;
@@ -2670,7 +2637,7 @@ function showStorePhoto() {
         image.hidden = true;
         placeholder.hidden = false;
         document.getElementById('photoPlaceholderTitle').textContent = 'Fotografia indisponível';
-        document.getElementById('photoPlaceholderDescription').textContent = 'Confirme se a pasta Fotos contém as fotografias numeradas da loja ' + selectedStore.number + '.';
+        document.getElementById('photoPlaceholderDescription').textContent = 'Confirme se a pasta Fotos contém os ficheiros ' + selectedStore.number + '.1 e ' + selectedStore.number + '.2.';
     };
     image.onload = () => {
         placeholder.hidden = true;
@@ -2722,7 +2689,7 @@ function renderStoreVideos(videos) {
 
         const media = document.createElement('a');
         media.className = 'video-media video-open-link';
-        media.href = getGoogleDriveEmbed(url) || url;
+        media.href = url;
         media.target = '_blank';
         media.rel = 'noopener noreferrer';
         media.setAttribute('aria-label', 'Abrir vídeo ' + (index + 1) + ' da loja ' + selectedStore.name + ' numa nova página');
